@@ -1,12 +1,12 @@
 # restore-smoke
 
-Run a SQLite restore drill from the command line. `restore-smoke` runs your restore command, opens the result read-only and checks both SQLite integrity and your own SQL assertions.
+Test a **SQLite, PostgreSQL or MySQL** backup from the command line. Run your own restore command, check the recovered data with SQL and send JSON or JUnit XML to CI.
 
 A backup with one note passes `PRAGMA integrity_check`. If you expected two notes, the **same backup** should fail your build.
 
 ![Terminal demo: the restore and integrity checks pass twice. Raising the minimum from one note to two changes the exit code from 0 to 1.](https://raw.githubusercontent.com/ahmetkoyuturkder-cmd/restore-smoke/main/docs/demo.gif)
 
-The demo uses `jq` to shorten the JSON report. The CLI itself only needs Node.js 22.13+.
+The demo uses `jq` to shorten the JSON report. The standard SQLite path uses Node.js 22.13+ with no npm dependencies.
 
 ## Try it locally
 
@@ -43,7 +43,25 @@ echo $?
 jq -r '.checks[] | .name + "  " + .status' run.json
 ```
 
-## Restore from Litestream
+## PostgreSQL and MySQL
+
+Use Docker with Linux containers. The command writes a **plain SQL dump** to `RESTORE_SMOKE_DB`. The CLI imports it into a fresh database named `drill` and runs your queries inside read-only transactions. No database ports are published. The container and its anonymous volumes are removed after the test.
+
+```json
+{
+  "engine": "postgres",
+  "command": ["sh", "-c", "cp backup.sql \"$RESTORE_SMOKE_DB\""],
+  "database": "restore.sql",
+  "timeoutMs": 120000,
+  "checks": [
+    { "name": "orders", "sql": "SELECT COUNT(*) FROM orders", "min": 1 }
+  ]
+}
+```
+
+For PostgreSQL use `pg_dump --no-owner --no-acl` in plain format. For MySQL set `"engine": "mysql"` and use a single-database `mysqldump` without `CREATE DATABASE` or `USE`. Pre-pull `postgres:17-alpine` or `mysql:8.4` in CI. Only use trusted dumps and configs. Server tests check import and query results; they do not run a physical integrity scan.
+
+## SQLite with Litestream
 
 Replace `command` with the following array and point the URL at your replica. Tested with Litestream 0.5.21.
 
@@ -56,9 +74,10 @@ The command runs from the **config file’s directory** with your permissions an
 | Setting | Meaning |
 | --- | --- |
 | `command` | Executable followed by arguments. Shell expansion requires an explicit shell. |
+| `engine` | `sqlite` (default), `postgres` or `mysql`. |
 | `database` | Required relative output path inside the temporary directory. |
-| `timeoutMs` | Restore command timeout, default `30000`. SQL checks have no timeout. |
-| `checks` | Optional named queries. Return one numeric value and set inclusive `min` or `max` bounds. |
+| `timeoutMs` | Per restore command and Docker step, default `30000`. Native SQLite checks have no timeout. |
+| `checks` | Required for server dumps, optional for SQLite. Use a single `SELECT` returning one number. Bounds `min` and `max` are inclusive. |
 
 **Check freshness too.** A valid SQLite file can be stale. Restore any required `-wal` alongside the database. SQLite may recreate `-shm`. A missing WAL can go unnoticed. For a table with Unix timestamps in seconds, limit the age of the newest record:
 
@@ -78,10 +97,14 @@ restore-smoke --config restore-smoke.json --junit report.xml > result.json
 | `1` | Restore, verification or cleanup failed |
 | `2` | Invalid arguments, config or report destination |
 
-Restore command output is discarded. Keep secrets out of SQL, check names and arguments. Some Node versions print SQLite warnings to stderr.
+Use `--verbose` for timings and check results on stderr. `--debug` also identifies common failures such as permission errors or refused connections from the last 8 KiB of restore stderr. Raw command output is never printed. Keep secrets out of SQL, check names and arguments.
+
+## Older Node releases
+
+`npm install -g restore-smoke-legacy` provides `restore-smoke-legacy` for Node 18, 20 and 22.0–22.12 on POSIX. It uses the same config and requires the system `sqlite3` command (3.40+) for SQLite. Node 18 and 20 no longer receive security updates.
 
 ## Development
 
-Run `npm test` from the checkout. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test.
+Run `npm test` from the checkout with `sqlite3` installed. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
 
 [Report an issue](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/issues) · [MIT license](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/blob/main/LICENSE)

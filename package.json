@@ -1,11 +1,12 @@
 {
   "name": "restore-smoke",
-  "version": "0.1.2",
+  "version": "1.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ahmetkoyuturkder-cmd/restore-smoke.git"
   },
-  "description": "Prove a SQLite restore works in CI",
+  "description": "Test SQLite, PostgreSQL and MySQL restores with SQL assertions and JSON or JUnit reports",
+  "homepage": "https://github.com/ahmetkoyuturkder-cmd/restore-smoke#readme",
   "type": "module",
   "bin": {
     "restore-smoke": "src/cli.js"
@@ -15,6 +16,7 @@
   ],
   "scripts": {
     "test": "node --test",
+    "build": "node scripts/build.js",
     "prepublishOnly": "npm test"
   },
   "engines": {
@@ -22,6 +24,8 @@
   },
   "keywords": [
     "sqlite",
+    "postgresql",
+    "mysql",
     "litestream",
     "restore",
     "backup",

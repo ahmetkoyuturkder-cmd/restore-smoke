@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { DatabaseSync } from 'node:sqlite';
+import { openSqlite, withServer } from './engines.js';
 
 const RESERVED_NAMES = new Set(['restore', 'integrity_check', 'database_open', 'run']);
 const activeRuns = new Set();
@@ -57,7 +57,9 @@ export function validateConfig(input) {
     throw new Error('config must be a JSON object');
   }
 
-  const { command, database, timeoutMs = 30_000, checks = [] } = input;
+  const { engine = 'sqlite', command, database, timeoutMs = 30_000, checks = [] } = input;
+  if (!['sqlite', 'postgres', 'mysql'].includes(engine)) throw new Error('unknown engine');
+  if (engine !== 'sqlite' && !checks?.length) throw new Error('SQL dumps require application checks');
 
   if (!Array.isArray(command) || command.length === 0 ||
       command.some((arg) => typeof arg !== 'string' || arg.length === 0)) {
@@ -74,7 +76,7 @@ export function validateConfig(input) {
     throw new Error('config.database must be a relative path inside the temporary directory');
   }
 
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
     throw new Error('config.timeoutMs must be a positive integer');
   }
 
@@ -89,7 +91,7 @@ export function validateConfig(input) {
       throw new Error(`config.checks[${index}].name must be unique, non-reserved and non-empty`);
     }
     seen.add(name);
-    if (typeof sql !== 'string' || sql.trim().length === 0) {
+    if (typeof sql !== 'string' || sql.trim().length === 0 || sql.includes('\0')) {
       throw new Error(`config.checks[${index}].sql must be non-empty`);
     }
     for (const [key, value] of [['min', min], ['max', max]]) {
@@ -103,10 +105,10 @@ export function validateConfig(input) {
     return { name, sql, ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
   });
 
-  return { command: [...command], database, timeoutMs, checks: normalizedChecks };
+  return { engine, command: [...command], database, timeoutMs, checks: normalizedChecks };
 }
 
-function runRestoreCommand(command, { cwd, env, timeoutMs, entry }) {
+function runRestoreCommand(command, { cwd, env, timeoutMs, entry, debug }) {
   return new Promise((resolvePromise) => {
     const started = performance.now();
     let timedOut = false;
@@ -114,9 +116,13 @@ function runRestoreCommand(command, { cwd, env, timeoutMs, entry }) {
     const child = spawn(command[0], command.slice(1), {
       cwd,
       env,
-      stdio: 'ignore',
+      stdio: debug ? ['ignore','ignore','pipe'] : 'ignore',
       windowsHide: true,
       detached: process.platform !== 'win32',
+    });
+    let diagnostic = '';
+    child.stderr?.on('data', chunk => {
+      diagnostic = (diagnostic + chunk.toString()).slice(-8192);
     });
     entry.kill = () => killTree(child);
     const timer = setTimeout(() => {
@@ -131,8 +137,13 @@ function runRestoreCommand(command, { cwd, env, timeoutMs, entry }) {
       entry.kill = null;
       resolvePromise({ durationMs: elapsed(started), timedOut, exitCode: null, signal: null, ...result });
     };
-    child.once('error', (error) => finish({ message: messageOf(error) }));
-    child.once('close', (exitCode, signal) => finish({ exitCode, signal }));
+    child.once('error', (error) => finish({ message: `restore command could not start (${error.code})` }));
+    child.once('exit', () => child.stderr?.destroy());
+    child.once('close', (exitCode, signal) => {
+      const hint = ['permission denied','no such file','access denied','connection refused','not found','no space left','authentication failed','timed out']
+        .find(reason => diagnostic.toLowerCase().includes(reason));
+      finish({ exitCode, signal, hint });
+    });
   });
 }
 
@@ -154,11 +165,14 @@ function checkIntegrity(db) {
   }
 }
 
-function runSqlCheck(db, check) {
+function runSqlCheck(query, check) {
   const started = performance.now();
   try {
-    // The connection is read-only, so this also blocks write queries.
-    const row = db.prepare(check.sql).get();
+    const sql = check.sql.trim().replace(/;$/, '');
+    if (!/^select\b/i.test(sql) || /;|\\/.test(sql)) throw new Error('expected one read-only SELECT');
+    const rows = query(`SELECT * FROM (${sql}\n) AS smoke_result LIMIT 2`);
+    if (rows.length > 1) throw new Error('query must return exactly one row');
+    const row = rows[0];
     if (!row) return failedCheck(check.name, started, 'query returned no rows');
     const values = Object.values(row);
     if (values.length !== 1) return failedCheck(check.name, started, 'query must return exactly one column');
@@ -198,9 +212,20 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
   }
 
   const openStarted = performance.now();
+  if (!statSync(realDb).size) {
+    report.checks.push(failedCheck('database_open', openStarted, 'empty restore file'));
+    return;
+  }
+  if (config.engine !== 'sqlite') {
+    withServer(config.engine, realDb, config.timeoutMs, query => {
+      report.checks.push({name:'database_open',status:'passed',durationMs:elapsed(openStarted)});
+      for (const check of config.checks) report.checks.push(runSqlCheck(query,check));
+    });
+    return;
+  }
   let db;
   try {
-    db = new DatabaseSync(realDb, { readOnly: true });
+    db = openSqlite(realDb);
   } catch (error) {
     report.checks.push(failedCheck('database_open', openStarted, messageOf(error)));
     return;
@@ -208,7 +233,9 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
 
   try {
     report.checks.push(checkIntegrity(db));
-    for (const check of config.checks) report.checks.push(runSqlCheck(db, check));
+    if (report.checks.at(-1).status === 'passed') {
+      for (const check of config.checks) report.checks.push(runSqlCheck(sql => db.prepare(sql).all(), check));
+    }
   } finally {
     try {
       db.close();
@@ -218,7 +245,7 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
   }
 }
 
-export async function runRestoreSmoke(inputConfig, { baseDir = process.cwd(), tempRoot = tmpdir() } = {}) {
+export async function runRestoreSmoke(inputConfig, { baseDir = process.cwd(), tempRoot = tmpdir(), debug = false } = {}) {
   const config = validateConfig(inputConfig);
   const started = performance.now();
   const report = { status: 'failed', durationMs: 0, checks: [] };
@@ -237,6 +264,7 @@ export async function runRestoreSmoke(inputConfig, { baseDir = process.cwd(), te
       env: { ...process.env, RESTORE_SMOKE_DIR: workdir, RESTORE_SMOKE_DB: dbPath },
       timeoutMs: config.timeoutMs,
       entry,
+      debug,
     });
     const restoreCheck = {
       name: 'restore',
@@ -248,6 +276,7 @@ export async function runRestoreSmoke(inputConfig, { baseDir = process.cwd(), te
     if (restore.timedOut) restoreCheck.message = `restore command exceeded ${config.timeoutMs}ms and was killed`;
     else if (restore.message) restoreCheck.message = restore.message;
     else if (restore.exitCode !== 0) restoreCheck.message = `restore command exited with code ${restore.exitCode ?? 'unknown'}${restore.signal ? ` (${restore.signal})` : ''}`;
+    if (restoreCheck.status === 'failed' && restore.hint) restoreCheck.hint = restore.hint;
     report.checks.push(restoreCheck);
 
     if (restoreCheck.status === 'passed') checkRestoredDatabase(report, config, workdir, dbPath);
@@ -261,6 +290,7 @@ export async function runRestoreSmoke(inputConfig, { baseDir = process.cwd(), te
         rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       } catch (error) {
         report.error = `temporary directory cleanup failed: ${messageOf(error)}`;
+        report.checks.push(failedCheck('run',started,report.error));
       }
     }
     report.durationMs = elapsed(started);
