@@ -109,6 +109,18 @@ Use `--verbose` for timings and check results on stderr. `--debug` also identifi
 
 `npm install -g restore-smoke-legacy` provides `restore-smoke-legacy` for Node 18, 20 and 22.0–22.12 on POSIX. It uses the same config and requires the system `sqlite3` command (3.40+) for SQLite. Node 18 and 20 no longer receive security updates.
 
+## Test results and package signatures
+
+[View the 1.0.1 test report](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/blob/main/reports/1.0.1/README.md) · [GitHub Actions](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/actions/runs/52134616321)
+
+| macOS arm64 checks on the 1.0.1 source | Passed |
+| --- | ---: |
+| Node 22, 24 and 26, including Litestream | 75/75 |
+| Legacy on Node 18, 20 and 22.5 | 18/18 |
+| Full suite with PostgreSQL 17, MySQL 8.4 and Litestream | 27/27 |
+
+Counts include repeat runs of the same tests across runtimes. Both 1.0.1 packages passed `npm audit signatures`. This verifies the npm registry signatures, not the security of the code. The report and per-run JSON files ship in `reports/1.0.1/` starting with 1.0.2.
+
 ## Development
 
 Run `npm test` from the checkout on Node 22.13+. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.

@@ -8,7 +8,8 @@ function build(dir) {
   mkdirSync(dir,{recursive:true});
   mkdirSync(`${dir}/src`,{recursive:true});
   for (const path of ['src/cli.js','src/run.js','src/engines.js','LICENSE']) cpSync(path,`${dir}/${path}`);
-  pkg.files = ['README.md','src/cli.js','src/run.js','src/engines.js'];
+  cpSync('reports/1.0.1',`${dir}/reports/1.0.1`,{recursive:true});
+  pkg.files = ['README.md','reports/1.0.1','src/cli.js','src/run.js','src/engines.js'];
   writeFileSync(`${dir}/package.json`,JSON.stringify(pkg,null,2)+'\n');
   writeFileSync(`${dir}/README.md`,pkg.readme);
 }

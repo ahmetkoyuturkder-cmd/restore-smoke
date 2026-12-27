@@ -1,0 +1,35 @@
+{
+  "commit": "e8c5b76c457b0592d5837057eebc9d9ee31ce8cf",
+  "platform": "macOS 26.6.2 arm64",
+  "node": "v20.20.2",
+  "suite": "legacy-20",
+  "passed": 6,
+  "failed": 0,
+  "skipped": 0,
+  "results": [
+    {
+      "test": "diagnostics classify failures without exposing stderr or argv",
+      "seconds": 0.110693
+    },
+    {
+      "test": "rejects unknown engine",
+      "seconds": 0.026817
+    },
+    {
+      "test": "reject unsafe paths and invalid query timeouts before restore",
+      "seconds": 0.111608
+    },
+    {
+      "test": "interrupt a long SQLite check and keep running the next check",
+      "seconds": 0.812085
+    },
+    {
+      "test": "reject a hard-linked SQLite journal before opening the database",
+      "seconds": 0.046116
+    },
+    {
+      "test": "SQLite scalar checks reject multiple rows",
+      "seconds": 0.0594
+    }
+  ]
+}

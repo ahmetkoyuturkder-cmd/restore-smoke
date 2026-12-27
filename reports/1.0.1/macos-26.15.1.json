@@ -1,0 +1,111 @@
+{
+  "commit": "e8c5b76c457b0592d5837057eebc9d9ee31ce8cf",
+  "platform": "macOS 26.6.2 arm64",
+  "node": "v26.15.1",
+  "suite": "macos-26.15.1",
+  "passed": 25,
+  "failed": 0,
+  "skipped": 0,
+  "results": [
+    {
+      "test": "diagnostics classify failures without exposing stderr or argv",
+      "seconds": 0.155487
+    },
+    {
+      "test": "rejects unknown engine",
+      "seconds": 0.040343
+    },
+    {
+      "test": "reject unsafe paths and invalid query timeouts before restore",
+      "seconds": 0.148844
+    },
+    {
+      "test": "interrupt a long SQLite check and keep running the next check",
+      "seconds": 0.865752
+    },
+    {
+      "test": "reject a hard-linked SQLite journal before opening the database",
+      "seconds": 0.054849
+    },
+    {
+      "test": "SQLite scalar checks reject multiple rows",
+      "seconds": 0.142243
+    },
+    {
+      "test": "restores a real Litestream backup end to end",
+      "seconds": 0.193706
+    },
+    {
+      "test": "passes a real restore, integrity check and numeric SQL check",
+      "seconds": 0.148853
+    },
+    {
+      "test": "fails a bound and writes the failure to JUnit",
+      "seconds": 0.137683
+    },
+    {
+      "test": "reports a failed restore command with its exit code",
+      "seconds": 0.064867
+    },
+    {
+      "test": "stops a hanging restore at the timeout",
+      "seconds": 0.194952
+    },
+    {
+      "test": "refuses a database path outside the temporary directory",
+      "seconds": 0.037102
+    },
+    {
+      "test": "a write query cannot mutate the restored database",
+      "seconds": 0.090984
+    },
+    {
+      "test": "fails on a corrupted SQLite file",
+      "seconds": 0.097427
+    },
+    {
+      "test": "removes its temporary directory after success and failure",
+      "seconds": 0.11685
+    },
+    {
+      "test": "timeout kills processes spawned by the restore helper",
+      "seconds": 1.507126
+    },
+    {
+      "test": "SIGTERM cleans up the temporary directory and restore processes",
+      "seconds": 0.080448
+    },
+    {
+      "test": "reads a WAL-mode backup restored with its -wal sidecar",
+      "seconds": 0.074668
+    },
+    {
+      "test": "fails when the restore command succeeds without producing the database",
+      "seconds": 0.022855
+    },
+    {
+      "test": "fails when the restored database is a symlink outside the temporary directory",
+      "seconds": 0.025008
+    },
+    {
+      "test": "SQL checks must return one finite number within bounds",
+      "seconds": 0.177342
+    },
+    {
+      "test": "rejects invalid configs before running anything",
+      "seconds": 0.000697
+    },
+    {
+      "test": "JUnit output escapes XML special characters",
+      "seconds": 0.000114
+    },
+    {
+      "test": "CLI handles help, missing config and unknown flags",
+      "seconds": 0.09269
+    },
+    {
+      "test": "CLI exits 2 on an invalid config file",
+      "seconds": 0.030303
+    }
+  ]
+}

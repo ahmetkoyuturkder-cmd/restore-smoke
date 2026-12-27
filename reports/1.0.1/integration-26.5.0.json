@@ -1,0 +1,119 @@
+{
+  "commit": "e8c5b76c457b0592d5837057eebc9d9ee31ce8cf",
+  "platform": "macOS 26.6.2 arm64",
+  "node": "v26.5.0",
+  "suite": "integration-26.5.0",
+  "passed": 27,
+  "failed": 0,
+  "skipped": 0,
+  "results": [
+    {
+      "test": "diagnostics classify failures without exposing stderr or argv",
+      "seconds": 0.120133
+    },
+    {
+      "test": "rejects unknown engine",
+      "seconds": 0.029216
+    },
+    {
+      "test": "reject unsafe paths and invalid query timeouts before restore",
+      "seconds": 0.110103
+    },
+    {
+      "test": "interrupt a long SQLite check and keep running the next check",
+      "seconds": 0.847725
+    },
+    {
+      "test": "reject a hard-linked SQLite journal before opening the database",
+      "seconds": 0.045881
+    },
+    {
+      "test": "SQLite scalar checks reject multiple rows",
+      "seconds": 0.111758
+    },
+    {
+      "test": "postgres: import SQL, verify, reject bad counts and writes",
+      "seconds": 6.392067
+    },
+    {
+      "test": "mysql: import SQL, verify, reject bad counts and writes",
+      "seconds": 15.541959
+    },
+    {
+      "test": "restores a real Litestream backup end to end",
+      "seconds": 0.150772
+    },
+    {
+      "test": "passes a real restore, integrity check and numeric SQL check",
+      "seconds": 0.114789
+    },
+    {
+      "test": "fails a bound and writes the failure to JUnit",
+      "seconds": 0.101173
+    },
+    {
+      "test": "reports a failed restore command with its exit code",
+      "seconds": 0.051694
+    },
+    {
+      "test": "stops a hanging restore at the timeout",
+      "seconds": 0.183036
+    },
+    {
+      "test": "refuses a database path outside the temporary directory",
+      "seconds": 0.02951
+    },
+    {
+      "test": "a write query cannot mutate the restored database",
+      "seconds": 0.076163
+    },
+    {
+      "test": "fails on a corrupted SQLite file",
+      "seconds": 0.08566
+    },
+    {
+      "test": "removes its temporary directory after success and failure",
+      "seconds": 0.09223
+    },
+    {
+      "test": "timeout kills processes spawned by the restore helper",
+      "seconds": 1.505119
+    },
+    {
+      "test": "SIGTERM cleans up the temporary directory and restore processes",
+      "seconds": 0.082209
+    },
+    {
+      "test": "reads a WAL-mode backup restored with its -wal sidecar",
+      "seconds": 0.07939
+    },
+    {
+      "test": "fails when the restore command succeeds without producing the database",
+      "seconds": 0.02433
+    },
+    {
+      "test": "fails when the restored database is a symlink outside the temporary directory",
+      "seconds": 0.025899
+    },
+    {
+      "test": "SQL checks must return one finite number within bounds",
+      "seconds": 0.176223
+    },
+    {
+      "test": "rejects invalid configs before running anything",
+      "seconds": 0.000749
+    },
+    {
+      "test": "JUnit output escapes XML special characters",
+      "seconds": 0.000422
+    },
+    {
+      "test": "CLI handles help, missing config and unknown flags",
+      "seconds": 0.114056
+    },
+    {
+      "test": "CLI exits 2 on an invalid config file",
+      "seconds": 0.038237
+    }
+  ]
+}
