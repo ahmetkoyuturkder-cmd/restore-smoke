@@ -1,7 +1,10 @@
 {
   "name": "restore-smoke",
-  "version": "0.1.1",
-  "repository": "github:ahmetkoyuturkder-cmd/restore-smoke",
+  "version": "0.1.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmetkoyuturkder-cmd/restore-smoke.git"
+  },
   "description": "Prove a SQLite restore works in CI",
   "type": "module",
   "bin": {

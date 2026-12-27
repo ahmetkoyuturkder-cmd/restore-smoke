@@ -1,17 +1,16 @@
-![restore-smoke — Test your SQLite backup before you need it](https://raw.githubusercontent.com/ahmetkoyuturkder-cmd/restore-smoke/main/docs/banner.svg)
+# restore-smoke
 
-[![npm](https://img.shields.io/npm/v/restore-smoke?color=147d70)](https://www.npmjs.com/package/restore-smoke)
-[![CI](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/actions)
-[![Node 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-147d70)](https://nodejs.org/)
-[![MIT](https://img.shields.io/badge/license-MIT-354762)](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/blob/main/LICENSE)
+Run a SQLite restore drill from the command line. `restore-smoke` runs your restore command, opens the result read-only and checks both SQLite integrity and your own SQL assertions.
 
-**Would your app find its data after a restore?** `restore-smoke` runs your restore command, opens the restored SQLite file read-only, checks its integrity and tests your data against SQL thresholds. No npm dependencies.
+A backup with one note passes `PRAGMA integrity_check`. If you expected two notes, the **same backup** should fail your build.
 
-![Example summary: restore and integrity pass, but zero notes fails the minimum count of one](https://raw.githubusercontent.com/ahmetkoyuturkder-cmd/restore-smoke/main/docs/checks.svg)
+![Terminal demo: the restore and integrity checks pass twice. Raising the minimum from one note to two changes the exit code from 0 to 1.](https://raw.githubusercontent.com/ahmetkoyuturkder-cmd/restore-smoke/main/docs/demo.gif)
+
+The demo uses `jq` to shorten the JSON report. The CLI itself only needs Node.js 22.13+.
 
 ## Try it locally
 
-With Node.js 22.13+ and a POSIX shell, run these commands in an **empty directory**. The example creates a sample backup with one note.
+In an empty directory, create a one-row backup using Node.js and a POSIX shell:
 
 ```sh
 npm install -g restore-smoke
@@ -34,7 +33,15 @@ Save this as `restore-smoke.json` next to the backup:
 restore-smoke --config restore-smoke.json --junit report.xml
 ```
 
-Expect `"status": "passed"` in the JSON output. Change `min` to `2` and run again to see a failure. Use `cp` only for a consistent, offline snapshot.
+Expect `"status": "passed"`. Change `min` to `2` and run again. The `notes` check now fails and the CLI exits with code `1`. Use `cp` only for a consistent, offline snapshot.
+
+To reproduce the compact output in the demo, save the two configurations as `one.json` and `two.json` and run:
+
+```sh
+restore-smoke --config two.json > run.json
+echo $?
+jq -r '.checks[] | .name + "  " + .status' run.json
+```
 
 ## Restore from Litestream
 
