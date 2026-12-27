@@ -56,7 +56,7 @@ function alive(pid) {
   }
 }
 
-test('timeout kills processes spawned by the restore helper', { skip: process.platform === 'win32' }, async (t) => {
+test('timeout kills processes spawned by the restore helper', async (t) => {
   const dir = tempDir(t);
   const tempRoot = tempDir(t);
   const pidFile = join(dir, 'grandchild.pid');

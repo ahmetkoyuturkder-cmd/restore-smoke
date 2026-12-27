@@ -1,6 +1,6 @@
 {
   "name": "restore-smoke",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ahmetkoyuturkder-cmd/restore-smoke.git"
@@ -12,6 +12,7 @@
     "restore-smoke": "src/cli.js"
   },
   "files": [
+    "README.md",
     "src"
   ],
   "scripts": {

@@ -29,8 +29,40 @@ test('rejects unknown engine', t => {
   assert.equal(run(t,{engine:'oops',command:['false']}).status,2);
 });
 
+const makeDb = [process.execPath,'-e',process.env.LEGACY_TEST
+  ? `require('node:child_process').execFileSync('sqlite3',[process.env.RESTORE_SMOKE_DB,'CREATE TABLE x(id)'])`
+  : `new (require('node:sqlite').DatabaseSync)(process.env.RESTORE_SMOKE_DB).exec('CREATE TABLE x(id)')`];
+
+test('reject unsafe paths and invalid query timeouts before restore', t => {
+  for (const settings of [{database:'C:outside'}, {database:'file:stream'}, {queryTimeoutMs:0}, {queryTimeoutMs:1.2}]) {
+    assert.equal(run(t,{command:makeDb,...settings}).status,2);
+  }
+});
+
+test('interrupt a long SQLite check and keep running the next check', t => {
+  const sql = 'SELECT sum(i) FROM (WITH RECURSIVE nums(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i<50000000) SELECT i FROM nums)';
+  const res = run(t,{command:makeDb, queryTimeoutMs:750,
+    checks:[{name:'slow',sql},{name:'next',sql:'SELECT 1'}]});
+  const checks = JSON.parse(res.stdout).checks;
+  assert.equal(res.status,1);
+  assert.match(checks[2].message,/timeout/i);
+  assert.equal(checks[3].status,'passed');
+});
+
+test('reject a hard-linked SQLite journal before opening the database', t => {
+  const res = run(t, {command:[process.execPath,'-e',`
+    const fs = require('node:fs');
+    const db = process.env.RESTORE_SMOKE_DB;
+    fs.writeFileSync(db,'test');
+    fs.writeFileSync(db+'.other','test');
+    fs.linkSync(db+'.other',db+'-journal');
+  `]});
+  assert.equal(res.status,1);
+  assert.match(JSON.parse(res.stdout).checks[1].message,/unsafe SQLite sidecar/);
+});
+
 test('SQLite scalar checks reject multiple rows', t => {
-  const res = run(t,{command:['sh','-c','sqlite3 "$RESTORE_SMOKE_DB" "CREATE TABLE x(id);"'],
+  const res = run(t,{command:makeDb,
     checks:[{name:'ok',sql:'SELECT 1',min:1},{name:'multi',sql:'SELECT 1 UNION ALL SELECT 2'}]});
   assert.equal(res.status,1,res.stderr);
   assert.deepEqual(JSON.parse(res.stdout).checks.map(x=>x.status),['passed','passed','passed','failed']);
@@ -41,9 +73,12 @@ if (process.env.DOCKER_TESTS) for (const engine of ['postgres','mysql']) {
     const sql = 'CREATE TABLE notes(id INTEGER); INSERT INTO notes VALUES (1);';
     const config = {engine,command:[process.execPath,'-e',`require("fs").writeFileSync(process.env.RESTORE_SMOKE_DB,${JSON.stringify(sql)})`],
       checks:[{name:'rows',sql:'SELECT COUNT(*) FROM notes',min:1},{name:'missing',sql:'SELECT COUNT(*) FROM notes',min:2},{name:'write',sql:'DELETE FROM notes'}]};
+    config.queryTimeoutMs = 1500;
+    config.checks.push({name:'slow', sql: engine === 'postgres' ? 'SELECT 1 FROM pg_sleep(5)' : 'SELECT SLEEP(5)'});
     const res = run(t,config);
     assert.equal(res.status,1,res.stderr);
-    assert.deepEqual(JSON.parse(res.stdout).checks.map(x=>x.status),['passed','passed','passed','failed','failed'],res.stdout);
+    assert.deepEqual(JSON.parse(res.stdout).checks.map(x=>x.status),['passed','passed','passed','failed','failed','failed'],res.stdout);
+    assert.match(JSON.parse(res.stdout).checks.at(-1).message,/timeout/i);
     config.checks = config.checks.slice(0,1);
     const good = run(t,config);
     assert.equal(good.status,0,good.stdout);

@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { openSqlite, withServer } from './engines.js';
+import { sqliteQuery, withServer } from './engines.js';
 
 const RESERVED_NAMES = new Set(['restore', 'integrity_check', 'database_open', 'run']);
 const activeRuns = new Set();
@@ -57,27 +57,24 @@ export function validateConfig(input) {
     throw new Error('config must be a JSON object');
   }
 
-  const { engine = 'sqlite', command, database, timeoutMs = 30_000, checks = [] } = input;
+  const { engine = 'sqlite', command, database, timeoutMs = 30_000, queryTimeoutMs = timeoutMs, checks = [] } = input;
   if (!['sqlite', 'postgres', 'mysql'].includes(engine)) throw new Error('unknown engine');
   if (engine !== 'sqlite' && !checks?.length) throw new Error('SQL dumps require application checks');
 
   if (!Array.isArray(command) || command.length === 0 ||
-      command.some((arg) => typeof arg !== 'string' || arg.length === 0)) {
+      command.some((arg) => typeof arg !== 'string' || arg.length === 0 || arg.includes('\0'))) {
     throw new Error('config.command must be a non-empty array of strings');
   }
 
-  if (typeof database !== 'string' || database.length === 0 ||
-      database.includes('\0') || isAbsolute(database) || /^[A-Za-z]:[\\/]/.test(database)) {
-    throw new Error('config.database must be a relative path inside the temporary directory');
-  }
-  const normalized = database.replaceAll('\\', '/');
-  const rel = relative('/restore-smoke-root', resolve('/restore-smoke-root', normalized));
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (typeof database !== 'string' || /[:\0]/.test(database) ||
+      database.split(/[\\/]/).some(part => !part || /[. ]$/.test(part) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part))) {
     throw new Error('config.database must be a relative path inside the temporary directory');
   }
 
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
-    throw new Error('config.timeoutMs must be a positive integer');
+  for (const [key,value] of Object.entries({timeoutMs,queryTimeoutMs})) {
+    if (!Number.isInteger(value) || value <= 0 || value > 2147483647) {
+      throw new Error(`config.${key} must be a positive integer up to 2147483647`);
+    }
   }
 
   if (!Array.isArray(checks)) throw new Error('config.checks must be an array');
@@ -105,7 +102,7 @@ export function validateConfig(input) {
     return { name, sql, ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
   });
 
-  return { engine, command: [...command], database, timeoutMs, checks: normalizedChecks };
+  return { engine, command: [...command], database, timeoutMs, queryTimeoutMs, checks: normalizedChecks };
 }
 
 function runRestoreCommand(command, { cwd, env, timeoutMs, entry, debug }) {
@@ -151,10 +148,10 @@ function failedCheck(name, started, message) {
   return { name, status: 'failed', durationMs: elapsed(started), message };
 }
 
-function checkIntegrity(db) {
+function checkIntegrity(query) {
   const started = performance.now();
   try {
-    const rows = db.prepare('PRAGMA integrity_check').all();
+    const rows = query('PRAGMA integrity_check');
     const values = rows.map((row) => Object.values(row)[0]);
     if (values.length === 1 && values[0] === 'ok') {
       return { name: 'integrity_check', status: 'passed', durationMs: elapsed(started), value: 'ok' };
@@ -206,42 +203,35 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
     report.checks.push(failedCheck('integrity_check', integrityStarted, 'restored database was not created at config.database'));
     return;
   }
-  if (!(realDb === realWorkdir || realDb.startsWith(realWorkdir + sep)) || !statSync(realDb).isFile()) {
+  const stat = lstatSync(dbPath);
+  if (!realDb.startsWith(realWorkdir + sep) || !stat.isFile() || stat.nlink !== 1) {
     report.checks.push(failedCheck('integrity_check', integrityStarted, 'restored database resolves outside the temporary directory'));
     return;
   }
 
   const openStarted = performance.now();
-  if (!statSync(realDb).size) {
+  if (!stat.size) {
     report.checks.push(failedCheck('database_open', openStarted, 'empty restore file'));
     return;
   }
   if (config.engine !== 'sqlite') {
-    withServer(config.engine, realDb, config.timeoutMs, query => {
+    withServer(config.engine, realDb, config.timeoutMs, config.queryTimeoutMs, query => {
       report.checks.push({name:'database_open',status:'passed',durationMs:elapsed(openStarted)});
       for (const check of config.checks) report.checks.push(runSqlCheck(query,check));
     });
     return;
   }
-  let db;
-  try {
-    db = openSqlite(realDb);
-  } catch (error) {
-    report.checks.push(failedCheck('database_open', openStarted, messageOf(error)));
-    return;
+  for (const suffix of ['-wal','-shm','-journal']) {
+    const sidecar = lstatSync(realDb + suffix,{throwIfNoEntry:false});
+    if (sidecar && (!sidecar.isFile() || sidecar.nlink !== 1)) {
+      report.checks.push(failedCheck('database_open',openStarted,'unsafe SQLite sidecar'));
+      return;
+    }
   }
-
-  try {
-    report.checks.push(checkIntegrity(db));
-    if (report.checks.at(-1).status === 'passed') {
-      for (const check of config.checks) report.checks.push(runSqlCheck(sql => db.prepare(sql).all(), check));
-    }
-  } finally {
-    try {
-      db.close();
-    } catch {
-      // A failed close must not hide the check results.
-    }
+  const query = sqliteQuery(realDb, config.queryTimeoutMs);
+  report.checks.push(checkIntegrity(query));
+  if (report.checks.at(-1).status === 'passed') {
+    for (const check of config.checks) report.checks.push(runSqlCheck(query, check));
   }
 }
 

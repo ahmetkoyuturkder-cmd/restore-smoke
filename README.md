@@ -21,7 +21,7 @@ Save this as `restore-smoke.json` next to the backup:
 
 ```json
 {
-  "command": ["sh", "-c", "cp backup.sqlite \"$RESTORE_SMOKE_DB\""],
+  "command": ["node", "-e", "require('node:fs').copyFileSync('backup.sqlite', process.env.RESTORE_SMOKE_DB)"],
   "database": "app.sqlite",
   "checks": [
     { "name": "notes", "sql": "SELECT COUNT(*) FROM notes", "min": 1 }
@@ -33,7 +33,7 @@ Save this as `restore-smoke.json` next to the backup:
 restore-smoke --config restore-smoke.json --junit report.xml
 ```
 
-Expect `"status": "passed"`. Change `min` to `2` and run again. The `notes` check now fails and the CLI exits with code `1`. Use `cp` only for a consistent, offline snapshot.
+Expect `"status": "passed"`. Change `min` to `2` and run again. The `notes` check now fails and the CLI exits with code `1`. Only copy a consistent, offline snapshot.
 
 To reproduce the compact output in the demo, save the two configurations as `one.json` and `two.json` and run:
 
@@ -50,9 +50,10 @@ Use Docker with Linux containers. The command writes a **plain SQL dump** to `RE
 ```json
 {
   "engine": "postgres",
-  "command": ["sh", "-c", "cp backup.sql \"$RESTORE_SMOKE_DB\""],
+  "command": ["node", "-e", "require('node:fs').copyFileSync('backup.sql', process.env.RESTORE_SMOKE_DB)"],
   "database": "restore.sql",
   "timeoutMs": 120000,
+  "queryTimeoutMs": 10000,
   "checks": [
     { "name": "orders", "sql": "SELECT COUNT(*) FROM orders", "min": 1 }
   ]
@@ -69,15 +70,20 @@ Replace `command` with the following array and point the URL at your replica. Te
 ["sh", "-c", "exec litestream restore -o \"$RESTORE_SMOKE_DB\" file:///backups/notes"]
 ```
 
-The command runs from the **config file’s directory** with your permissions and environment. Only run trusted configs. Write the restored file to `RESTORE_SMOKE_DB`, inside the temporary `RESTORE_SMOKE_DIR`. The CLI removes that directory after the run.
+## Configuration and safety
+
+The command runs from the **config file’s directory** with your permissions and environment. Only run trusted configs and backups. Write the restored file to `RESTORE_SMOKE_DB`, inside the temporary `RESTORE_SMOKE_DIR`. The CLI removes that directory after the run. Use regular files: linked database files and linked SQLite sidecars are rejected.
 
 | Setting | Meaning |
 | --- | --- |
 | `command` | Executable followed by arguments. Shell expansion requires an explicit shell. |
 | `engine` | `sqlite` (default), `postgres` or `mysql`. |
 | `database` | Required relative output path inside the temporary directory. |
-| `timeoutMs` | Per restore command and Docker step, default `30000`. Native SQLite checks have no timeout. |
+| `timeoutMs` | Per restore command, server start and import step, default `30000` ms. |
+| `queryTimeoutMs` | Per SQL check, including SQLite integrity verification. Defaults to `timeoutMs`. Includes process startup. |
 | `checks` | Required for server dumps, optional for SQLite. Use a single `SELECT` returning one number. Bounds `min` and `max` are inclusive. |
+
+Timeouts fail the run. Increase the limit for large backups. Native SQLite runs each check in a separate read-only process. The Windows examples use Node for copying files; the Litestream shell snippet requires `sh`. Server checks require Linux containers.
 
 **Check freshness too.** A valid SQLite file can be stale. Restore any required `-wal` alongside the database. SQLite may recreate `-shm`. A missing WAL can go unnoticed. For a table with Unix timestamps in seconds, limit the age of the newest record:
 
@@ -105,6 +111,6 @@ Use `--verbose` for timings and check results on stderr. `--debug` also identifi
 
 ## Development
 
-Run `npm test` from the checkout with `sqlite3` installed. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
+Run `npm test` from the checkout on Node 22.13+. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
 
 [Report an issue](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/issues) · [MIT license](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/blob/main/LICENSE)

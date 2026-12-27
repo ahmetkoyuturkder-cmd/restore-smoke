@@ -1,25 +1,28 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { openSync, closeSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { devNull } from 'node:os';
 
-export function openSqlite(file) {
+// SQLite runs synchronously. A separate process lets the parent interrupt native code.
+const sqliteWorker = `
+  const db = new (require('node:sqlite').DatabaseSync)(process.argv[1], {readOnly:true});
+  db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
+  const sql = require('node:fs').readFileSync(0, 'utf8');
+  process.stdout.write(JSON.stringify(db.prepare(sql).all()));
+  db.close();
+`;
+
+export function sqliteQuery(file, timeout) {
   const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major > 23 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13)) {
-    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-    return new DatabaseSync(file, {readOnly:true});
-  }
-  // Older Node releases use the system SQLite shell in safe, read-only mode.
-  return {
-    prepare(sql) {
-      return { all() {
-        const res = spawnSync('sqlite3', ['-init','/dev/null','-safe','-readonly','-json',file,sql],
-          {encoding:'utf8',timeout:30000});
-        if (res.status !== 0) throw new Error('SQLite query failed; check sqlite3 >= 3.40 and the backup');
-        return JSON.parse(res.stdout.trim() || '[]');
-      }};
-    },
-    close() {},
+  const native = major > 23 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13);
+  return sql => {
+    const options = {encoding:'utf8',timeout,killSignal:'SIGKILL'};
+    const res = native
+      ? spawnSync(process.execPath,['--input-type=commonjs','-e',sqliteWorker,file],{...options,input:sql})
+      : spawnSync('sqlite3',['-init',devNull,'-safe','-readonly','-json',file,sql],options);
+    if (res.error?.code === 'ETIMEDOUT') throw new Error(`SQLite query timeout after ${timeout}ms`);
+    if (res.status !== 0) throw new Error(native ? 'SQLite query failed' : 'SQLite query failed; check sqlite3 >= 3.40 and the backup');
+    return JSON.parse(res.stdout.trim() || '[]');
   };
 }
 
@@ -28,12 +31,13 @@ function docker(args, timeout, input, phase) {
     timeout, encoding:'utf8', killSignal:'SIGKILL',
     stdio:[input ?? 'ignore','pipe','ignore'],
   });
+  if (res.error?.code === 'ETIMEDOUT') throw new Error(`${phase} timeout after ${timeout}ms`);
   if (res.status !== 0) throw new Error(`${phase} failed (${res.error?.code ?? res.status ?? res.signal})`);
   return res.stdout.trim();
 }
 
 // A fresh server per drill: no published ports, host mounts or production credentials.
-export function withServer(engine, file, timeout, verify) {
+export function withServer(engine, file, timeout, queryTimeout, verify) {
   const pg = engine === 'postgres';
   const name = `restore-smoke-${randomUUID()}`;
   const image = pg ? 'postgres:17-alpine' : 'mysql:8.4';
@@ -56,8 +60,9 @@ export function withServer(engine, file, timeout, verify) {
       closeSync(fd);
     }
     verify(sql => {
-      const query = `START TRANSACTION READ ONLY; ${sql}; ROLLBACK;`;
-      const raw = docker([...exec,pg ? '-c' : '-e',query],timeout,null,'read-only check');
+      const limit = pg ? `SET statement_timeout = ${queryTimeout}` : `SET SESSION max_execution_time = ${queryTimeout}`;
+      const query = `${limit}; START TRANSACTION READ ONLY; ${sql}; ROLLBACK;`;
+      const raw = docker([...exec,pg ? '-c' : '-e',query],queryTimeout,null,'read-only check');
       if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) {
         throw new Error('expected one numeric result');
       }
