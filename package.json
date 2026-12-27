@@ -1,6 +1,7 @@
 {
   "name": "restore-smoke",
   "version": "1.0.2",
+  "funding": "https://github.com/ahmetkoyuturkder-cmd/restore-smoke#support",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ahmetkoyuturkder-cmd/restore-smoke.git"

@@ -125,4 +125,10 @@ Counts include repeat runs of the same tests across runtimes. Both 1.0.1 package
 
 Run `npm test` from the checkout on Node 22.13+. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
 
+## Support
+
+If restore-smoke caught a bad backup for you, I'd love to hear what went wrong. [Share a reproducible example](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/issues/new) with dummy data, or star the [repository](https://github.com/ahmetkoyuturkder-cmd/restore-smoke).
+
+For financial support, look for the **Sponsor** button on GitHub once enrollment is complete.
+
 [Report an issue](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/issues) · [MIT license](https://github.com/ahmetkoyuturkder-cmd/restore-smoke/blob/main/LICENSE)
