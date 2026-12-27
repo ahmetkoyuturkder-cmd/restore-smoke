@@ -1,0 +1,29 @@
+{
+  "name": "restore-smoke",
+  "version": "0.1.1",
+  "repository": "github:ahmetkoyuturkder-cmd/restore-smoke",
+  "description": "Prove a SQLite restore works in CI",
+  "type": "module",
+  "bin": {
+    "restore-smoke": "src/cli.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "keywords": [
+    "sqlite",
+    "litestream",
+    "restore",
+    "backup",
+    "ci",
+    "testing"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="196" viewBox="0 0 1000 196">
+ <rect width="1000" height="196" rx="16" fill="#0c1a2b"/>
+ <g font-family="Menlo, Consolas, monospace" font-size="21">
+  <text x="36" y="43" fill="#a5bcce">EXAMPLE  /  Valid file, missing data</text>
+  <path stroke="#284052" d="M36 62H964"/>
+  <g fill="#70efca"><text x="36" y="96">PASS</text><text x="36" y="133">PASS</text></g>
+  <text x="36" y="170" fill="#ff987c">FAIL</text>
+  <g fill="#e1ebf3"><text x="146" y="96">restore</text><text x="146" y="133">integrity_check</text><text x="146" y="170">notes</text>
+  <text x="480" y="96">Command exited with code 0</text><text x="480" y="133">SQLite reported ok</text><text x="480" y="170">0 rows, expected at least 1</text></g>
+ </g>
+</svg>

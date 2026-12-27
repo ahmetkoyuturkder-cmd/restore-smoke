@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 258" width="1000" height="258">
+ <defs>
+  <linearGradient id="bg" x2="1" y2=".4"><stop stop-color="#091526"/><stop offset="1" stop-color="#103e48"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#75f9dd" opacity=".18"/></pattern>
+ </defs>
+ <rect width="1000" height="258" rx="20" fill="url(#bg)"/>
+ <rect x="580" width="420" height="258" rx="20" fill="url(#dots)"/>
+ <g font-family="Helvetica, Arial, sans-serif">
+  <text x="52" y="65" font-size="16" font-weight="bold" letter-spacing="4" fill="#73f5cf">SQLITE  /  RESTORE TESTING</text>
+  <text x="48" y="144" font-size="78" font-weight="bold" letter-spacing="-4" fill="white">restore<tspan fill="#73f5cf">-smoke</tspan></text>
+  <text x="52" y="198" font-size="25" fill="#c6dae4">Test your backup before you need it.</text>
+ </g>
+ <g stroke="#73f5cf" stroke-width="5" fill="#103744">
+  <path d="M731 80v90a70 23 0 0 0 140 0V80Z"/>
+  <ellipse cx="801" cy="80" rx="70" ry="23" fill="#17605d"/>
+  <path d="M731 110a70 23 0 0 0 140 0m-140 30a70 23 0 0 0 140 0" fill="none"/>
+  <circle cx="866" cy="172" r="39" fill="#73f5cf" stroke="#103744" stroke-width="8"/>
+  <path d="m850 172 11 11 21-23" stroke="#092635" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+ </g>
+</svg>
