@@ -91,6 +91,65 @@ Timeouts fail the run. Increase the limit for large backups. Native SQLite runs 
 { "name": "age_seconds", "sql": "SELECT unixepoch() - MAX(created_at) FROM events", "min": 0, "max": 86400 }
 ```
 
+## Optional verification in 1.1.0
+
+Existing configs keep their behavior. Add either section below to your config.
+For example, this POSIX command copies a SQLite backup and its matching manifest
+from the config directory:
+
+```json
+{
+  "database": "app.sqlite",
+  "command": ["sh", "-c", "cp app.sqlite \"$RESTORE_SMOKE_DB\" && cp backup.json \"$RESTORE_SMOKE_DIR/backup.json\""],
+  "sqliteChecks": {
+    "foreignKeys": true,
+    "userVersion": 7,
+    "applicationId": 42
+  },
+  "backup": {
+    "maxAgeSeconds": 86400,
+    "heartbeatSql": "SELECT MAX(recorded_at) FROM heartbeat",
+    "maxLagSeconds": 900,
+    "markerSql": "SELECT MAX(id) FROM backup_markers"
+  }
+}
+```
+
+`sqliteChecks` runs after SQLite integrity verification. `foreignKeys` counts
+violations that `integrity_check` misses. The two signed 32-bit IDs check
+`PRAGMA user_version` and `PRAGMA application_id` for exact equality. Set them
+only if your app maintains them. Each check is optional.
+
+### Backup age and data freshness
+
+For any engine, enabling `backup` requires the restore command to place the
+original backup job's `backup.json` in `RESTORE_SMOKE_DIR`. Use a regular file
+up to 64 KiB. Example (historical Unix seconds; replace with real job times):
+
+```json
+{"startedAt": 1767232800, "finishedAt": 1767232980, "marker": 123}
+```
+
+Use a trusted manifest from the same backup. Generating timestamps at restore
+time defeats the age check. The CLI does not authenticate the manifest.
+Missing files, reversed times and future completion times fail verification.
+
+- `maxAgeSeconds` limits elapsed time since `finishedAt`. For rarely updated
+  databases you can use this alone. Server engines still require `checks`.
+- `heartbeatSql` and `maxLagSeconds` go together. Return one numeric Unix
+  timestamp. The inclusive window is `startedAt - maxLagSeconds` through
+  `finishedAt`. A heartbeat after the start but within the window passes with
+  `captured_during_backup`; an earlier valid one passes with `fresh_at_start`.
+  JSON `detail` and JUnit `system-out` distinguish the two. A NULL result fails.
+- `markerSql` compares one number to the manifest's `marker` (a safe integer).
+  Have your backup job commit a unique increasing marker before copying and
+  record its ID. The CLI never inserts markers. Avoid overlapping jobs with
+  the `MAX(id)` example. Use non-secret IDs because reports include values.
+
+All thresholds are non-negative integers. Run with synchronized clocks.
+Separate failures for `backup_age`, `data_freshness` and `transaction_marker`
+let you distinguish a stale snapshot from a stale application.
+
 ## CI results
 
 ```sh

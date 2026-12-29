@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,9 +29,70 @@ test('rejects unknown engine', t => {
   assert.equal(run(t,{engine:'oops',command:['false']}).status,2);
 });
 
-const makeDb = [process.execPath,'-e',process.env.LEGACY_TEST
-  ? `require('node:child_process').execFileSync('sqlite3',[process.env.RESTORE_SMOKE_DB,'CREATE TABLE x(id)'])`
-  : `new (require('node:sqlite').DatabaseSync)(process.env.RESTORE_SMOKE_DB).exec('CREATE TABLE x(id)')`];
+function createDb(sql) {
+  return [process.execPath,'-e',process.env.LEGACY_TEST
+    ? `require('node:child_process').execFileSync('sqlite3',[process.env.RESTORE_SMOKE_DB,${JSON.stringify(sql)}])`
+    : `new (require('node:sqlite').DatabaseSync)(process.env.RESTORE_SMOKE_DB).exec(${JSON.stringify(sql)})`];
+}
+const makeDb = createDb('CREATE TABLE x(id)');
+
+test('SQLite integrity alone misses orphan rows; check IDs independently', t => {
+  const sql = `PRAGMA foreign_keys=OFF; CREATE TABLE p(id INTEGER PRIMARY KEY);
+    CREATE TABLE c(id REFERENCES p); INSERT INTO c VALUES(1);
+    PRAGMA user_version=7; PRAGMA application_id=42;`;
+  const command = createDb(sql);
+  const res = run(t,{command,sqliteChecks:{foreignKeys:true,userVersion:7,applicationId:43}});
+  assert.equal(res.status,1,res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout).checks.slice(1).map(c=>[c.name,c.status,c.value]),[
+    ['integrity_check','passed','ok'],['foreign_key_check','failed',1],
+    ['user_version','passed',7],['application_id','failed',42]
+  ]);
+});
+
+function snapshot(t, manifest, backup, ...flags) {
+  const script = `require('node:fs').writeFileSync(require('node:path').join(process.env.RESTORE_SMOKE_DIR,'backup.json'),${JSON.stringify(JSON.stringify(manifest))});`;
+  return run(t,{command:[...makeDb.slice(0,2),script+makeDb[2]],backup},...flags);
+}
+
+test('backup age, heartbeat and marker have independent outcomes', t => {
+  const res = snapshot(t,{startedAt:1000,finishedAt:1100,marker:7},
+    {maxAgeSeconds:60,heartbeatSql:'SELECT 1050',maxLagSeconds:10,markerSql:'SELECT 6'});
+  assert.equal(res.status,1);
+  const checks = JSON.parse(res.stdout).checks;
+  assert.equal(checks.find(c=>c.name==='backup_age').status,'failed');
+  assert.equal(checks.find(c=>c.name==='data_freshness').detail,'captured_during_backup');
+  assert.equal(checks.find(c=>c.name==='transaction_marker').status,'failed');
+});
+
+test('heartbeat window includes both edges; a missing or invalid manifest fails closed', t => {
+  const now = Math.floor(Date.now()/1000);
+  const manifest = {startedAt:now-60,finishedAt:now,marker:7};
+  for (const offset of [-71,-70,-60,0,1]) {
+    const res = snapshot(t,manifest,{maxAgeSeconds:600,heartbeatSql:`SELECT ${now+offset}`,maxLagSeconds:10,markerSql:'SELECT 7'});
+    assert.equal(res.status,offset < -70 || offset > 0 ? 1 : 0,res.stdout);
+  }
+  for (const invalid of [{}, {startedAt:10,finishedAt:9}, {startedAt:now,finishedAt:now+600}]) {
+    assert.equal(snapshot(t,invalid,{maxAgeSeconds:60}).status,1);
+  }
+  assert.equal(run(t,{command:makeDb,backup:{maxAgeSeconds:60}}).status,1);
+});
+
+test('JUnit distinguishes a write captured during backup from a failure', t => {
+  const dir = mkdtempSync(join(tmpdir(),'manifest-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,'report.xml');
+  const res = snapshot(t,{startedAt:100,finishedAt:110},{heartbeatSql:'SELECT 110',maxLagSeconds:0},'--junit',file);
+  assert.equal(res.status,0,res.stderr);
+  assert.match(readFileSync(file,'utf8'),/<system-out>captured_during_backup<\/system-out>/);
+});
+
+test('reject ambiguous verification settings before restore', t => {
+  for (const options of [{sqliteChecks:{userVersion:1.5}}, {sqliteChecks:{foreignKeys:'yes'}},
+    {backup:{maxAgeSeconds:-1}}, {backup:{heartbeatSql:'SELECT 1'}}, {backup:{unknown:1}},
+    {sqliteChecks:{foreignKeys:true},checks:[{name:'foreign_key_check',sql:'SELECT 0'}]}]) {
+    assert.equal(run(t,{command:makeDb,...options}).status,2);
+  }
+});
 
 test('reject unsafe paths and invalid query timeouts before restore', t => {
   for (const settings of [{database:'C:outside'}, {database:'file:stream'}, {queryTimeoutMs:0}, {queryTimeoutMs:1.2}]) {
@@ -80,8 +141,11 @@ if (process.env.DOCKER_TESTS) for (const engine of ['postgres','mysql']) {
     assert.deepEqual(JSON.parse(res.stdout).checks.map(x=>x.status),['passed','passed','passed','failed','failed','failed'],res.stdout);
     assert.match(JSON.parse(res.stdout).checks.at(-1).message,/timeout/i);
     config.checks = config.checks.slice(0,1);
+    config.command[2] += `;require("fs").writeFileSync(process.env.RESTORE_SMOKE_DIR+"/backup.json",'{"startedAt":100,"finishedAt":110,"marker":1}')`;
+    config.backup = {heartbeatSql:'SELECT 105',maxLagSeconds:10,markerSql:'SELECT MAX(id) FROM notes'};
     const good = run(t,config);
     assert.equal(good.status,0,good.stdout);
+    assert.equal(JSON.parse(good.stdout).checks.find(c=>c.name==='data_freshness').detail,'captured_during_backup');
     config.command[2] = `require("fs").writeFileSync(process.env.RESTORE_SMOKE_DB,"INVALID SQL;")`;
     const bad = run(t,config);
     assert.equal(bad.status,1);

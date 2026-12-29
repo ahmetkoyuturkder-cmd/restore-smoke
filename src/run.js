@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, lstatSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, lstatSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -102,7 +102,51 @@ export function validateConfig(input) {
     return { name, sql, ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
   });
 
-  return { engine, command: [...command], database, timeoutMs, queryTimeoutMs, checks: normalizedChecks };
+  const { sqliteChecks, backup } = input;
+  for (const [key, options, allowed] of [
+    ['sqliteChecks', sqliteChecks, ['foreignKeys','userVersion','applicationId']],
+    ['backup', backup, ['maxAgeSeconds','heartbeatSql','maxLagSeconds','markerSql']]
+  ]) {
+    if (options === undefined) continue;
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        !Object.keys(options).length || Object.keys(options).some(k => !allowed.includes(k))) {
+      throw new Error(`invalid config.${key} options`);
+    }
+  }
+  const names = [];
+  if (sqliteChecks) {
+    if (engine !== 'sqlite') throw new Error('sqliteChecks requires SQLite');
+    const { foreignKeys, userVersion, applicationId } = sqliteChecks;
+    if (foreignKeys !== undefined && typeof foreignKeys !== 'boolean') throw new Error('foreignKeys must be boolean');
+    if (foreignKeys) names.push('foreign_key_check');
+    for (const [name, value] of [['user_version',userVersion],['application_id',applicationId]]) {
+      if (value === undefined) continue;
+      if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) throw new Error(`${name} must be a signed 32-bit integer`);
+      names.push(name);
+    }
+  }
+  if (backup) {
+    names.push('backup_manifest');
+    for (const key of ['maxAgeSeconds','maxLagSeconds']) {
+      if (backup[key] !== undefined && (!Number.isSafeInteger(backup[key]) || backup[key] < 0)) {
+        throw new Error(`${key} must be a non-negative integer`);
+      }
+    }
+    if ((backup.heartbeatSql === undefined) !== (backup.maxLagSeconds === undefined)) {
+      throw new Error('heartbeatSql and maxLagSeconds must be specified together');
+    }
+    for (const key of ['heartbeatSql','markerSql']) {
+      const sql = backup[key];
+      if (sql !== undefined && (typeof sql !== 'string' || !/^\s*select\b/i.test(sql) || sql.includes('\0'))) {
+        throw new Error(`${key} must be a SELECT`);
+      }
+    }
+    if (backup.maxAgeSeconds !== undefined) names.push('backup_age');
+    if (backup.heartbeatSql) names.push('data_freshness');
+    if (backup.markerSql) names.push('transaction_marker');
+  }
+  if (names.some(name => seen.has(name))) throw new Error('custom check conflicts with an enabled built-in check');
+  return { engine, command: [...command], database, timeoutMs, queryTimeoutMs, checks: normalizedChecks, sqliteChecks, backup };
 }
 
 function runRestoreCommand(command, { cwd, env, timeoutMs, entry, debug }) {
@@ -192,6 +236,44 @@ function runSqlCheck(query, check) {
   }
 }
 
+function checkBackup(results, query, options, workdir) {
+  const started = performance.now();
+  const now = Math.floor(Date.now()/1000);
+  let manifest;
+  try {
+    const file = join(workdir, 'backup.json');
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw new Error();
+    manifest = JSON.parse(readFileSync(file,'utf8'));
+    const { startedAt, finishedAt, marker } = manifest;
+    if (![startedAt,finishedAt].every(Number.isSafeInteger) || startedAt < 0 ||
+        finishedAt < startedAt || finishedAt > now ||
+        (options.markerSql && !Number.isSafeInteger(marker))) throw new Error();
+  } catch {
+    results.push(failedCheck('backup_manifest', started, 'missing, unsafe or invalid backup.json; check Unix seconds, clock and marker'));
+    return;
+  }
+  const { startedAt, finishedAt, marker } = manifest;
+  results.push({name:'backup_manifest',status:'passed',startedAt,finishedAt,durationMs:elapsed(started)});
+  if (options.maxAgeSeconds !== undefined) {
+    const value = now - finishedAt;
+    const max = options.maxAgeSeconds;
+    results.push({name:'backup_age',value,max,durationMs:0,status:value > max ? 'failed' : 'passed',
+      ...(value > max && {message:`backup is ${value}s old, maximum ${max}s`})});
+  }
+  if (options.heartbeatSql) {
+    const result = runSqlCheck(query,{name:'data_freshness',sql:options.heartbeatSql,
+      min:Math.max(0,startedAt-options.maxLagSeconds),max:finishedAt});
+    if (result.status === 'passed') {
+      result.detail = result.value > startedAt ? 'captured_during_backup' : 'fresh_at_start';
+    }
+    results.push(result);
+  }
+  if (options.markerSql) {
+    results.push(runSqlCheck(query,{name:'transaction_marker',sql:options.markerSql,min:marker,max:marker}));
+  }
+}
+
 function checkRestoredDatabase(report, config, workdir, dbPath) {
   const integrityStarted = performance.now();
   let realWorkdir;
@@ -214,10 +296,23 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
     report.checks.push(failedCheck('database_open', openStarted, 'empty restore file'));
     return;
   }
+  function verify(query) {
+    const { foreignKeys, userVersion, applicationId } = config.sqliteChecks ?? {};
+    if (foreignKeys) report.checks.push(runSqlCheck(query,{
+      name:'foreign_key_check',sql:'SELECT COUNT(*) FROM pragma_foreign_key_check',max:0
+    }));
+    for (const [name, expected] of [['user_version',userVersion],['application_id',applicationId]]) {
+      if (expected !== undefined) report.checks.push(runSqlCheck(query,{
+        name, sql:`SELECT ${name} FROM pragma_${name}`,min:expected,max:expected
+      }));
+    }
+    if (config.backup) checkBackup(report.checks,query,config.backup,workdir);
+    for (const check of config.checks) report.checks.push(runSqlCheck(query,check));
+  }
   if (config.engine !== 'sqlite') {
     withServer(config.engine, realDb, config.timeoutMs, config.queryTimeoutMs, query => {
       report.checks.push({name:'database_open',status:'passed',durationMs:elapsed(openStarted)});
-      for (const check of config.checks) report.checks.push(runSqlCheck(query,check));
+      verify(query);
     });
     return;
   }
@@ -231,7 +326,7 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
   const query = sqliteQuery(realDb, config.queryTimeoutMs);
   report.checks.push(checkIntegrity(query));
   if (report.checks.at(-1).status === 'passed') {
-    for (const check of config.checks) report.checks.push(runSqlCheck(query, check));
+    verify(query);
   }
 }
 
@@ -307,7 +402,9 @@ export function toJunit(report) {
   ];
   for (const check of report.checks) {
     const time = ((check.durationMs ?? 0) / 1000).toFixed(3);
-    if (check.status === 'passed') {
+    if (check.detail && check.status === 'passed') {
+      lines.push(`  <testcase name="${xmlEscape(check.name)}" time="${time}"><system-out>${xmlEscape(check.detail)}</system-out></testcase>`);
+    } else if (check.status === 'passed') {
       lines.push(`  <testcase name="${xmlEscape(check.name)}" time="${time}"/>`);
     } else {
       lines.push(`  <testcase name="${xmlEscape(check.name)}" time="${time}"><failure message="${xmlEscape(check.message ?? 'failed')}"/></testcase>`);
