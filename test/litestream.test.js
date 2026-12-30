@@ -59,5 +59,22 @@ test(
       ['row_count', 'passed'],
       ['latest_id', 'passed'],
     ]);
+
+    const timestamp = new Date().toISOString();
+    // Keep the next transaction outside the timestamp's millisecond.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const next = new DatabaseSync(live);
+    next.exec("INSERT INTO notes(body) VALUES ('later')");
+    next.close();
+    const second = spawnSync(litestream, ['replicate','-once',live,replicaUrl], {timeout:30000,encoding:'utf8'});
+    assert.equal(second.status,0,second.stderr);
+    for (const [flags,count] of [[['-timestamp',timestamp],5],[[],6]]) {
+      const restored = await runRestoreSmoke({
+        command:['sh','-c','url=$1; shift; exec "$@" -o "$RESTORE_SMOKE_DB" "$url"',
+          'restore',replicaUrl,litestream,'restore',...flags],
+        database:'app.sqlite', checks:[{name:'notes',sql:'SELECT COUNT(*) FROM notes',min:count,max:count}]
+      },{baseDir:dir});
+      assert.equal(restored.status,'passed',JSON.stringify(restored));
+    }
   },
 );

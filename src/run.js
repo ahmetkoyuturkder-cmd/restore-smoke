@@ -99,12 +99,18 @@ export function validateConfig(input) {
     if (min !== undefined && max !== undefined && min > max) {
       throw new Error(`config.checks[${index}].min must not exceed max`);
     }
+    const { manifestKey } = check;
+    if (manifestKey !== undefined) {
+      if (typeof manifestKey !== 'string' || !/^[a-zA-Z][\w.-]{0,63}$/.test(manifestKey) ||
+          min !== undefined || max !== undefined) throw new Error('manifestKey requires a metric name and no min/max');
+      return { name, sql, manifestKey };
+    }
     return { name, sql, ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
   });
 
   const { sqliteChecks, backup } = input;
   for (const [key, options, allowed] of [
-    ['sqliteChecks', sqliteChecks, ['foreignKeys','userVersion','applicationId']],
+    ['sqliteChecks', sqliteChecks, ['foreignKeys','userVersion','applicationId','quickCheck']],
     ['backup', backup, ['maxAgeSeconds','heartbeatSql','maxLagSeconds','markerSql']]
   ]) {
     if (options === undefined) continue;
@@ -114,7 +120,10 @@ export function validateConfig(input) {
     }
   }
   const names = [];
+  if (!backup && checks.some(c=>c.manifestKey)) names.push('backup_manifest');
   if (sqliteChecks) {
+    if (sqliteChecks.quickCheck !== undefined && typeof sqliteChecks.quickCheck !== 'boolean') throw new Error('quickCheck must be boolean');
+    if (sqliteChecks.quickCheck) names.push('quick_check');
     if (engine !== 'sqlite') throw new Error('sqliteChecks requires SQLite');
     const { foreignKeys, userVersion, applicationId } = sqliteChecks;
     if (foreignKeys !== undefined && typeof foreignKeys !== 'boolean') throw new Error('foreignKeys must be boolean');
@@ -192,17 +201,17 @@ function failedCheck(name, started, message) {
   return { name, status: 'failed', durationMs: elapsed(started), message };
 }
 
-function checkIntegrity(query) {
+function checkIntegrity(query, name) {
   const started = performance.now();
   try {
-    const rows = query('PRAGMA integrity_check');
+    const rows = query(`PRAGMA ${name}`);
     const values = rows.map((row) => Object.values(row)[0]);
     if (values.length === 1 && values[0] === 'ok') {
-      return { name: 'integrity_check', status: 'passed', durationMs: elapsed(started), value: 'ok' };
+      return { name, status: 'passed', durationMs: elapsed(started), value: 'ok' };
     }
-    return failedCheck('integrity_check', started, `integrity_check returned: ${values.slice(0, 5).join('; ')}`);
+    return failedCheck(name, started, `${name} returned: ${values.slice(0, 5).join('; ')}`);
   } catch (error) {
-    return failedCheck('integrity_check', started, messageOf(error));
+    return failedCheck(name, started, messageOf(error));
   }
 }
 
@@ -236,7 +245,7 @@ function runSqlCheck(query, check) {
   }
 }
 
-function checkBackup(results, query, options, workdir) {
+function checkBackup(results, query, options, workdir, metrics) {
   const started = performance.now();
   const now = Math.floor(Date.now()/1000);
   let manifest;
@@ -245,12 +254,15 @@ function checkBackup(results, query, options, workdir) {
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw new Error();
     manifest = JSON.parse(readFileSync(file,'utf8'));
+    for (const {manifestKey} of metrics) {
+      if (!Number.isSafeInteger(manifest.metrics?.[manifestKey])) throw new Error();
+    }
     const { startedAt, finishedAt, marker } = manifest;
     if (![startedAt,finishedAt].every(Number.isSafeInteger) || startedAt < 0 ||
         finishedAt < startedAt || finishedAt > now ||
         (options.markerSql && !Number.isSafeInteger(marker))) throw new Error();
   } catch {
-    results.push(failedCheck('backup_manifest', started, 'missing, unsafe or invalid backup.json; check Unix seconds, clock and marker'));
+    results.push(failedCheck('backup_manifest', started, 'missing, unsafe or invalid backup.json; check Unix seconds, clock, marker and metrics'));
     return;
   }
   const { startedAt, finishedAt, marker } = manifest;
@@ -272,6 +284,7 @@ function checkBackup(results, query, options, workdir) {
   if (options.markerSql) {
     results.push(runSqlCheck(query,{name:'transaction_marker',sql:options.markerSql,min:marker,max:marker}));
   }
+  return manifest.metrics;
 }
 
 function checkRestoredDatabase(report, config, workdir, dbPath) {
@@ -306,8 +319,16 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
         name, sql:`SELECT ${name} FROM pragma_${name}`,min:expected,max:expected
       }));
     }
-    if (config.backup) checkBackup(report.checks,query,config.backup,workdir);
-    for (const check of config.checks) report.checks.push(runSqlCheck(query,check));
+    const linked = config.checks.filter(c=>c.manifestKey);
+    const metrics = (config.backup || linked.length)
+      ? checkBackup(report.checks,query,config.backup ?? {},workdir,linked) : undefined;
+    for (const check of config.checks) {
+      if (!check.manifestKey) report.checks.push(runSqlCheck(query,check));
+      else if (metrics) {
+        const expected = metrics[check.manifestKey];
+        report.checks.push(runSqlCheck(query,{...check,min:expected,max:expected}));
+      }
+    }
   }
   if (config.engine !== 'sqlite') {
     withServer(config.engine, realDb, config.timeoutMs, config.queryTimeoutMs, query => {
@@ -324,7 +345,7 @@ function checkRestoredDatabase(report, config, workdir, dbPath) {
     }
   }
   const query = sqliteQuery(realDb, config.queryTimeoutMs);
-  report.checks.push(checkIntegrity(query));
+  report.checks.push(checkIntegrity(query, config.sqliteChecks?.quickCheck ? 'quick_check' : 'integrity_check'));
   if (report.checks.at(-1).status === 'passed') {
     verify(query);
   }

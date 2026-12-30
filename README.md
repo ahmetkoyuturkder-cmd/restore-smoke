@@ -1,5 +1,7 @@
 # restore-smoke
 
+An open-source developer tool by [Blay](https://heyblay.online).
+
 Test a **SQLite, PostgreSQL or MySQL** backup from the command line. Run your own restore command, check the recovered data with SQL and send JSON or JUnit XML to CI.
 
 A backup with one note passes `PRAGMA integrity_check`. If you expected two notes, the **same backup** should fail your build.
@@ -183,6 +185,41 @@ Counts include repeat runs of the same tests across runtimes. Both 1.0.1 package
 ## Development
 
 Run `npm test` from the checkout on Node 22.13+. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
+
+## Compare a restore with its snapshot
+
+Record metrics from the same consistent snapshot as the backup. Keep that manifest
+with the backup and have your trusted restore command copy it to
+`$RESTORE_SMOKE_DIR/backup.json`. Example (Unix seconds):
+
+```json
+{"startedAt":1700000000,"finishedAt":1700000002,"metrics":{"items":3,"lastId":2,"updated":1700000000}}
+```
+
+Add these fields to your SQLite config. The final check exercises an application's
+startup query: the active account must have a settings row.
+
+```json
+{
+  "sqliteChecks": {"foreignKeys":true,"quickCheck":true},
+  "checks": [
+    {"name":"children","sql":"SELECT COUNT(*) FROM items","manifestKey":"items"},
+    {"name":"last_order","sql":"SELECT MAX(rowid) FROM orders","manifestKey":"lastId"},
+    {"name":"latest_change","sql":"SELECT MAX(updated_at) FROM orders","manifestKey":"updated"},
+    {"name":"startup","sql":"SELECT COUNT(*) FROM settings JOIN accounts ON accounts.id=settings.account_id WHERE accounts.active=1","min":1}
+  ]
+}
+```
+
+`manifestKey` requires exact equality with a safe integer, without `min` or `max`.
+Missing metrics fail the manifest check. Use integer timestamps and nonempty tables
+for `MAX` (NULL fails). Prefer a stable integer primary key; implicit SQLite rowids
+can change after VACUUM and are unavailable on WITHOUT ROWID tables. Matching maxima
+can miss deleted rows. Counts do not prove that every value is correct.
+
+`quickCheck` replaces the default `integrity_check` with `quick_check`, skipping
+UNIQUE and index-to-table consistency checks. Foreign keys remain independent.
+Keep the default for full drills.
 
 ## Support
 

@@ -17,7 +17,7 @@ build('dist/main');
 pkg.name = 'restore-smoke-legacy';
 pkg.engines.node = '18.x || 20.x || >=22.0.0 <22.13.0';
 pkg.bin = { 'restore-smoke-legacy': 'src/cli.js' };
-pkg.description = 'Restore checks for older Node.js environments. SQLite requires the sqlite3 CLI.';
+pkg.description = 'Restore checks for older Node.js environments by Blay. SQLite requires the sqlite3 CLI.';
 pkg.readme = pkg.readme
   .replace('# restore-smoke\n','# restore-smoke-legacy\n')
   .replace('The standard SQLite path uses Node.js 22.13+ with no npm dependencies.', 'Use Node 18, 20 or 22.0–22.12 on POSIX with sqlite3 3.40+ on PATH. The demo shows the modern command.')

@@ -6,7 +6,8 @@
     "type": "git",
     "url": "git+https://github.com/ahmetkoyuturkder-cmd/restore-smoke.git"
   },
-  "description": "Test SQLite, PostgreSQL and MySQL restores with SQL assertions and JSON or JUnit reports",
+  "description": "Test SQLite, PostgreSQL and MySQL restores with SQL assertions and JSON or JUnit reports. By Blay.",
+  "author": "Furkan Koyutürk (https://heyblay.online)",
   "homepage": "https://github.com/ahmetkoyuturkder-cmd/restore-smoke#readme",
   "type": "module",
   "bin": {
@@ -26,6 +27,7 @@
     "node": ">=22.13"
   },
   "keywords": [
+    "blay",
     "sqlite",
     "postgresql",
     "mysql",

@@ -36,6 +36,27 @@ function createDb(sql) {
 }
 const makeDb = createDb('CREATE TABLE x(id)');
 
+test('manifest metrics catch missing children despite unchanged maxima', t => {
+  const command = createDb(`CREATE TABLE notes(updated_at INTEGER);
+    INSERT INTO notes VALUES(100),(200); CREATE TABLE items(id INTEGER); INSERT INTO items VALUES(1)`);
+  const checks = ['COUNT(*) FROM items','MAX(rowid) FROM notes','MAX(updated_at) FROM notes']
+    .map((expr,i)=>({name:`metric${i}`,sql:`SELECT ${expr}`,manifestKey:`m${i}`}));
+  function check(metrics) {
+    const manifest = JSON.stringify({startedAt:1,finishedAt:2,metrics});
+    const write = `require('fs').writeFileSync(process.env.RESTORE_SMOKE_DIR+'/backup.json',${JSON.stringify(manifest)})`;
+    return run(t,{command:[command[0],'-e',command[2]+';'+write],checks,sqliteChecks:{quickCheck:true}});
+  }
+  const result = check({m0:3,m1:2,m2:200});
+  assert.equal(result.status,1,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).checks.slice(1).map(c=>[c.name,c.status]),[
+    ['quick_check','passed'],['backup_manifest','passed'],['metric0','failed'],['metric1','passed'],['metric2','passed']
+  ]);
+  assert.equal(check({m0:1,m1:2,m2:200}).status,0);
+  assert.equal(check({m0:1,m1:2}).status,1);
+  assert.equal(check({m0:1,m1:2,m2:'200'}).status,1);
+  assert.equal(run(t,{command,sqliteChecks:{quickCheck:'yes'}}).status,2);
+});
+
 test('SQLite integrity alone misses orphan rows; check IDs independently', t => {
   const sql = `PRAGMA foreign_keys=OFF; CREATE TABLE p(id INTEGER PRIMARY KEY);
     CREATE TABLE c(id REFERENCES p); INSERT INTO c VALUES(1);
