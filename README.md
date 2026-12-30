@@ -186,7 +186,7 @@ Counts include repeat runs of the same tests across runtimes. Both 1.0.1 package
 
 Run `npm test` from the checkout on Node 22.13+. Set `DOCKER_TESTS=1` to test both server engines. Install Litestream on `PATH` or set `LITESTREAM_BIN` to include the local replica integration test. `npm run build` prepares `dist/main` and `dist/legacy`, including the README in each package manifest.
 
-## Compare a restore with its snapshot
+## Compare a restore with its snapshot (1.2.0)
 
 Record metrics from the same consistent snapshot as the backup. Keep that manifest
 with the backup and have your trusted restore command copy it to
